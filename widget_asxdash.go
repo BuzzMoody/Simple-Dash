@@ -52,20 +52,14 @@ func (w *AsxdashWidget) Fetch(ctx context.Context, client *http.Client, cfg *Sta
 			Icon:      "wallet",
 		},
 		{
+			// One figure for the day: the dollar change with the percentage after it, e.g. "+$456.78 (+0.37%)".
+			// It takes the dollar trend's colour, since a small dollar move can still read 0.00% once truncated.
 			Key:       "change",
 			Label:     "Today",
 			Value:     data.DayChange,
-			Formatted: data.Display.DayChange.Text,
+			Formatted: data.Display.DayChange.Text + " (" + data.Display.DayChangePercent.Text + ")",
 			Icon:      "trending",
 			Colour:    asxdashTrendColour(data.Display.DayChange.Trend),
-		},
-		{
-			Key:       "change_percent",
-			Label:     "Today %",
-			Value:     data.DayChangeRatio,
-			Formatted: data.Display.DayChangePercent.Text,
-			Icon:      "percent",
-			Colour:    asxdashTrendColour(data.Display.DayChangePercent.Trend),
 		},
 	}, nil
 }

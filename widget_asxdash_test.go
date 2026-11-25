@@ -34,15 +34,16 @@ func asxdashServer(t *testing.T, changeText, changeTrend, pctText, pctTrend stri
 
 func TestAsxdashWidget(t *testing.T) {
 	tests := []struct {
-		name                            string
-		changeText, changeTrend         string
-		pctText, pctTrend               string
-		wantChangeColour, wantPctColour string
+		name                    string
+		changeText, changeTrend string
+		pctText, pctTrend       string
+		wantFormatted           string
+		wantColour              string
 	}{
-		{"gain", "+$456.78", "gain", "+0.37%", "gain", "green", "green"},
-		{"loss", "-$1,234.56", "loss", "-1.23%", "loss", "red", "red"},
-		{"flat", "$0.00", "neutral", "0.00%", "neutral", "", ""},
-		{"dollar gain too small for the percentage", "+$5.50", "gain", "0.00%", "neutral", "green", ""},
+		{"gain", "+$456.78", "gain", "+0.37%", "gain", "+$456.78 (+0.37%)", "green"},
+		{"loss", "-$1,234.56", "loss", "-1.23%", "loss", "-$1,234.56 (-1.23%)", "red"},
+		{"flat", "$0.00", "neutral", "0.00%", "neutral", "$0.00 (0.00%)", ""},
+		{"dollar gain too small for the percentage", "+$5.50", "gain", "0.00%", "neutral", "+$5.50 (0.00%)", "green"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -54,8 +55,7 @@ func TestAsxdashWidget(t *testing.T) {
 			}
 			want := []WidgetMetric{
 				{Key: "value", Label: "Value", Value: "123456.789", Formatted: "$123,456.78", Icon: "wallet"},
-				{Key: "change", Label: "Today", Value: "456.789", Formatted: tt.changeText, Icon: "trending", Colour: tt.wantChangeColour},
-				{Key: "change_percent", Label: "Today %", Value: "0.003714", Formatted: tt.pctText, Icon: "percent", Colour: tt.wantPctColour},
+				{Key: "change", Label: "Today", Value: "456.789", Formatted: tt.wantFormatted, Icon: "trending", Colour: tt.wantColour},
 			}
 			if len(metrics) != len(want) {
 				t.Fatalf("got %d metrics, want %d", len(metrics), len(want))
