@@ -114,3 +114,31 @@ widgets:
     type: "blocky"
     url: "http://192.168.1.10:4000/api/stats"
 ```
+
+---
+
+## 5. Widget `settings:` Map
+
+* **Status:** Removed (dev branch).
+* **Original Behaviour:** A free-form `settings:` map of strings on each widget. No widget ever read it, but it was sent to the browser in `/api/config`.
+* **Deprecation Rationale:** An unused field that reached the browser invited people to put secrets in it.
+* **Replacement:** Widget-specific settings now go under `options:`, which each widget decodes into its own typed, validated settings and which is never sent to the browser. Credentials belong in `auth:`. An existing `settings:` block is ignored.
+
+---
+
+## 6. qBittorrent `sync/maindata` URL
+
+* **Status:** Superseded (dev branch). The old URL still works.
+* **Original Behaviour:** `url` pointed at `http://<ip>:8080/api/v2/sync/maindata`, which returned the full torrent list on every 10-second poll.
+* **Replacement:** Point `url` at the Web UI base (`http://<ip>:8080`). The widget reads speeds from `/api/v2/transfer/info` and keeps the torrent count with incremental sync updates. Optional `auth.username` / `auth.password` log in when the Web UI requires it.
+
+---
+
+## 7. Live Stream Protocol (`/api/status/stream`)
+
+* **Status:** Changed (dev branch). Only relevant to tools that read the stream directly.
+* **Changes:**
+  * The batched `widgets` event (every widget, every poll) is replaced by a `widget` event per widget, `{"id": "...", "result": {...}}`, sent only when that widget's data changes.
+  * Each widget result now carries `status` (`ok`, `stale`, `error`), `error` and `updated_at`. Metrics carry a resolved `tone` instead of `threshold` and `colour`.
+  * `init` and `config_reload` carry `config_rev`; a new `config_error` event reports a rejected `config.yaml`.
+  * The stream no longer sends `Access-Control-Allow-Origin: *`, and cross-origin requests are refused. Read it from the same origin, or through your own proxy.

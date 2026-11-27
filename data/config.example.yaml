@@ -11,6 +11,7 @@ show_weather: false
 weather_animate: true
 # weather_coords: "-37.81826872134725, 144.96705907138596"
 # github_token: "ghp_xxxxxxxxxxxxxxxxxxxxxx"
+# tls_ca_file: "/app/data/my-ca.pem"  # trust your own CA for services and widgets
 category_colors:
   enabled: false
   titles: false
@@ -38,11 +39,12 @@ widgets:
   - name: "Pi-hole Stats"
     type: "pihole"
     logo: "pi-hole.svg"
-    url: "http://192.168.1.10/admin/api.php"
+    url: "http://192.168.1.10" # Pi-hole v6; a URL ending in admin/api.php uses the v5 API
     auth:
-      key: "your_secret_api_key_here"
+      key: "your_app_password_here"
+    interval: 30s # optional; default 10s, minimum 5s
     labels:
-      queries: "DNS Queries" # Custom title override
+      clients: "Devices" # Custom title override
       blocked:
         colour:
           default: "green"
@@ -53,6 +55,13 @@ widgets:
     type: "asxdash"
     url: "http://192.168.1.20:8085" # ASXDash base URL; /api/widget/summary is added for you
     icon: "📈"
+
+  - name: "Proxmox"
+    type: "proxmox"
+    url: "https://192.168.1.5:8006/api2/json/nodes/pve/status"
+    insecure: true # Proxmox ships a self-signed certificate
+    auth:
+      key: "root@pam!dash=00000000-0000-0000-0000-000000000000"
 
 services:
   - name: "Pi-Hole"

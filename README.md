@@ -125,6 +125,7 @@ show_weather: false
 weather_animate: true
 # weather_coords: "-37.81826872134725, 144.96705907138596"
 # github_token: "ghp_xxxxxxxxxxxxxxxxxxxxxx"
+# tls_ca_file: "/app/data/my-ca.pem"
 category_colors:
   enabled: false
   titles: false
@@ -140,8 +141,11 @@ category_colors:
 - `show_ping`: *(Boolean)* Default is `false`. If set to `true`, the UI will dynamically display the ping latency in milliseconds for healthy online services (appended to tooltips in Grid view, and displayed in the status column in List view), colour-coded based on response time. This option operates entirely independently of `show_only_down`.
 - `show_weather`: *(Boolean)* Default is `false`. Fetches and displays the current local temperature and a weather icon in the dashboard subheading. Does not require any API keys.
 - `weather_animate`: *(Boolean)* Default is `true`. Toggles the smooth, theme-aware colour animations on the weather icons.
-- `weather_coords`: *(String)* (Optional) Hardcode your latitude and longitude as a comma-separated string (e.g. `"-37.81826872134725, 144.96705907138596"`) for the weather module. If omitted, the dashboard will automatically fall back to an IP-based location API to approximate your location without needing browser permissions.
+- `weather_coords`: *(String)* (Optional) Hardcode your latitude and longitude as a comma-separated string (e.g. `"-37.81826872134725, 144.96705907138596"`) for the weather module. If omitted, the dashboard will automatically fall back to an IP-based location API to approximate your location without needing browser permissions. **Privacy:** that fallback is a request from your browser to the third-party service `get.geojs.io`, which sees your public IP address; set `weather_coords` to avoid it. The forecast itself always comes from `api.open-meteo.com`.
 - `github_token`: *(String)* (Optional) Add your GitHub Personal Access Token to prevent hitting rate limits when the dashboard checks for updates.
+- `tls_ca_file`: *(String)* (Optional) Path to a PEM file with your own certificate authority. Services and widgets served with certificates from that CA are then trusted, in addition to the system roots. This is the safer alternative to `insecure: true` for a homelab with its own CA.
+
+**Live reloading and mistakes:** `config.yaml` is watched and re-applied as soon as you save it. If the new file has a problem (a YAML error, an unknown widget `type`, a duplicate widget `id`, a widget without its `url`, a non-numeric threshold, a misspelt label setting…), it is **not applied**: the previous config keeps running and the dashboard shows the problems in a red announcement until the file is fixed. At startup, a broken widget is skipped and reported the same way, so one typo never takes the whole dashboard down.
 - `category_colors`: *(Boolean or Object)* Default is `false`. If set to `true`, cards will have uniquely generated colours based on their category. Can also be defined as a nested object to enable additional colouring options:
   - `enabled`: *(Boolean)* Colourises service cards and category title borders.
   - `titles`: *(Boolean)* Colourises the category title text itself to match.
@@ -197,8 +201,10 @@ widgets:
 - `url`: *(String)* Target API endpoint URL (not required for `sys_metrics`).
 - `logo` / `icon`: *(String)* Optional custom logo filename from `logos/` or emoji text.
 - `logo_light` / `logo_dark`: *(String)* Optional theme-specific logos.
-- `auth`: *(Map)* API keys or credentials (hidden from browser SSE streams).
-- `settings`: *(Map)* Additional widget-specific configuration parameters.
+- `auth`: *(Map)* API keys or credentials (`key`, or `username` / `password` for qBittorrent). Never sent to the browser.
+- `interval`: *(Duration)* (Optional) How often to poll this widget, e.g. `30s` or `5m`. The minimum is `5s`. Defaults to `10s` (`5m` for `speedtest`, whose results change rarely). Include the unit: a bare number is rejected.
+- `insecure`: *(Boolean)* (Optional) Skip TLS certificate verification for this widget only, for services with a self-signed certificate (Proxmox on `:8006`, for example). Prefer `tls_ca_file` if you run your own CA.
+- `options`: *(Map)* (Optional) Settings specific to one widget type (see the notes below the table). Never sent to the browser.
 - `labels`: *(Map)* Optional customisation for individual metric labels, titles, and colours (also accepts `metrics:`).
   - **Title Overrides**: Provide a custom string to override a label (e.g. `download: "Download"`), or specify `null` for **icon-only** mode (e.g. `uptime: null` or `torrents: { title: null }`).
   - **Single Value Colours**: Set `colour: "primary"`, `"secondary"`, `"green"`, `"red"`, or `"yellow"`. Values smoothly roll with the slot-machine animation and a 50% white-tint flash. Omitted or invalid colours revert to the default text colour.
@@ -210,17 +216,21 @@ widgets:
 | Type | Available Metric Keys | Default Labels | Data Displayed | `url` Required | `auth.key` Required |
 |------|------------------------|----------------|---------------|----------------|----------------------|
 | `sys_metrics` | `cpu`, `ram`, `uptime` | `CPU`, `RAM`, `Uptime` | System Telemetry | ❌ None (Local Host) | ❌ None |
-| `pihole` | `queries`, `blocked` | `Queries`, `Blocked` | DNS Queries & Blocked % | `http://<ip>/admin/api.php` | ✅ Web Password Token |
-| `blocky` | `queries`, `blocked` | `Queries`, `Blocked` | DNS Queries & Blocked % | `http://<ip>:4000/api/stats` | ❌ None |
+| `pihole` | `blocked`, `percentage`, `clients` | `Blocked`, `Percentage`, `Clients` | Ads Blocked Today, Blocked %, Clients | v6: `http://<ip>` · v5: `http://<ip>/admin/api.php` | ✅ v6: App Password · v5: API Token |
+| `blocky` | `queries`, `blocked`, `percent` | `Queries`, `Blocked`, `Rate` | DNS Queries & Blocked % | `http://<ip>:4000/api/stats` | ❌ None |
 | `proxmox` | `cpu`, `ram` | `CPU`, `RAM` | Node CPU & RAM Usage | `https://<ip>:8006/api2/json/nodes/<node>/status` | ✅ `PVEAPIToken=User@pam!ID=Secret` |
 | `portainer` | `running`, `stopped` | `Running`, `Stopped` | Container Counts | `http://<ip>:9000/api/endpoints/1/docker/containers/json` | ✅ API Token |
-| `qbittorrent`| `download`, `upload`, `torrents` | `Down`, `Up`, `Torrents` | Speeds & Active Torrents | `http://<ip>:8080/api/v2/sync/maindata` | ❌ (Bypass local subnet auth) |
-| `jellyfin` | `streams` | `Streams` | Active Streaming Sessions | `http://<ip>:8096/Sessions` | ✅ API Token |
+| `qbittorrent`| `download`, `upload`, `torrents` | `Down`, `Up`, `Torrents` | Speeds & Torrent Count | `http://<ip>:8080` | Optional: `auth.username` / `auth.password` (or bypass auth for your subnet) |
+| `jellyfin` | `streams` | `Active Streams` | Active Streaming Sessions | `http://<ip>:8096/Sessions` | ✅ API Token |
 | `speedtest` | `ping`, `download`, `upload` | `Ping`, `Down`, `Up` | Latency & Network Speeds | `http://<ip>:<port>/api/v1/results/latest` | ✅ API Token (if used) |
 | `homeassistant`| `state` | `State` | Entity State | `http://<ip>:8123/api/states/<entity_id>` | ✅ Long-Lived Access Token |
 | `asxdash` | `value`, `change` | `Value`, `Today` | ASXDash Portfolio Value & Today's Gain/Loss | `http://<ip>:8085` (or the full `/api/widget/summary` path) | ❌ None |
 
 > **Note for ASXDash:** The ASXDash widget reads ASXDash's `GET /api/widget/summary` endpoint. ASXDash formats every figure itself (truncated, never rounded), so the widget shows them as they are. `Today` shows the dollar change followed by the percentage, e.g. `+$456.78 (+0.37%)`. It turns green for a gain and red for a loss (following the dollar change, which can move while the truncated percentage still reads `0.00%`), and stays the default text colour when flat; a `labels:` colour or threshold you set still takes priority. Before the first price of the trading day the day reads as flat, and outside trading hours it shows the last session's change.
+
+> **Note for Pi-hole:** Pi-hole v6 replaced the old `admin/api.php` with a REST API. Point `url` at your Pi-hole (`http://<ip>`, `http://<ip>/admin` also works) and put an **app password** (Settings → Web interface / API) in `auth.key`; the widget logs in once and reuses the session. A `url` ending in `api.php` keeps using the v5 API. To force a version, add `options: { version: 5 }` or `options: { version: 6 }`.
+
+> **Note for qBittorrent:** Point `url` at the Web UI (`http://<ip>:8080`; the old `.../api/v2/sync/maindata` URL still works). Speeds come from `/api/v2/transfer/info`, and the torrent count is kept with incremental sync updates, so the full torrent list is downloaded once rather than every poll. If the Web UI needs a login, set `auth.username` and `auth.password`.
 
 > **Note for Blocky:** The Blocky widget queries the `/api/stats` endpoint, which requires statistics collection to be enabled in your Blocky configuration per the [Blocky Statistics Documentation](https://0xerr0r.github.io/blocky/latest/configuration/#statistics).
 
@@ -252,6 +262,10 @@ services:
 - `logo_light` / `logo_dark`: *(String)* Optional alternative logos that dynamically swap depending on the user's active theme.
 - `icon`: *(String)* A fallback text emoji if the logo cannot be loaded or is omitted.
 - `description`: *(String)* (Optional) A brief description that elegantly floats in a frosted tooltip whenever a user hovers over the card.
+- `insecure`: *(Boolean)* (Optional) Skip TLS certificate verification for this service's health check only (self-signed certificates). Without it, a service whose certificate isn't trusted shows as down.
+
+#### Widget freshness
+Each widget card shows whether its data is current. If a fetch fails after the widget has worked, the last values stay on screen, dimmed, with an amber badge saying how old they are (for example `⚠ 3m ago`); hover the card to see why (`HTTP 401 – check the API key or credentials`, `Timed out`, `TLS certificate not trusted…`). A widget that has never fetched successfully shows `✕ Unavailable`. The toolbar shows the live-update connection: **Live**, **Reconnecting…**, or **Offline** with the time of the last update.
 
 ---
 
@@ -311,6 +325,10 @@ widgets:
 ## Security Note
 
 **Simple Dash has no built-in authentication.** The public-facing configuration—including service names, URLs, descriptions, and categories—is exposed via the unauthenticated `/api/config` endpoint. Widget credentials (`auth` keys, tokens, and passwords) and internal widget URLs are **never** sent to the browser.
+
+The live status stream (`/api/status/stream`) only answers pages served by the dashboard itself: requests from other websites are refused, so a page you visit elsewhere cannot read your service status or widget values through your browser. Credentials that some APIs take in the URL (such as Pi-hole v5's `?auth=`) are removed from log messages.
+
+**Many open tabs:** each dashboard tab keeps one live connection open. Over plain HTTP/1.1 browsers allow only 6 connections per host, so a 7th tab (or other requests from the same tabs) can stall. Serving the dashboard through an HTTPS reverse proxy (which uses HTTP/2) removes the limit.
 
 This dashboard is designed to be run safely within an internal homelab environment (LAN or VPN). If you intend to expose Simple Dash to the public internet, you **must** place it behind a reverse proxy with an authentication layer (such as Authelia, Authentik, Tailscale, or Cloudflare Access).
 
