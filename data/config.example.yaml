@@ -60,6 +60,7 @@ widgets:
     type: "proxmox"
     url: "https://192.168.1.5:8006/api2/json/nodes/pve/status"
     insecure: true # Proxmox ships a self-signed certificate
+    link: "https://192.168.1.5:8006" # optional; clicking the card opens the Proxmox UI
     auth:
       key: "root@pam!dash=00000000-0000-0000-0000-000000000000"
 

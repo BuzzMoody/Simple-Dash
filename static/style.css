@@ -539,11 +539,25 @@ html, body {
 }
 
 .widget-card:hover,
-.widget-card:focus-visible {
+.widget-card:focus-visible,
+.widget-card:has(.widget-link:focus-visible) {
     transform: translateY(-2px);
     box-shadow: 0 8px 15px rgba(0,0,0,0.1);
     transition: transform 0.2s;
     z-index: 20;
+}
+
+/* Covers the whole card when the widget has a link; sits under the tooltip and above the metrics. */
+.widget-link {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: inherit;
+}
+
+.widget-link:focus-visible {
+    outline: 2px solid var(--header-color-1);
+    outline-offset: 2px;
 }
 
 body.dark-mode .widget-card:hover {
@@ -813,7 +827,8 @@ body.dark-mode .tooltip-box {
 .service-card:hover .tooltip-box:not(:empty),
 .widget-card:hover .tooltip-box:not(:empty),
 .service-card:focus-visible .tooltip-box:not(:empty),
-.widget-card:focus-visible .tooltip-box:not(:empty) {
+.widget-card:focus-visible .tooltip-box:not(:empty),
+.widget-card:has(.widget-link:focus-visible) .tooltip-box:not(:empty) {
     opacity: 1;
     visibility: visible;
     transform: translateX(var(--tooltip-x, -50%)) translateY(-8px);

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -194,6 +195,8 @@ type StandaloneWidgetConfig struct {
 	Logo      string `yaml:"logo" json:"logo"`
 	LogoDark  string `yaml:"logo_dark" json:"logo_dark"`
 	LogoLight string `yaml:"logo_light" json:"logo_light"`
+	// Link, if set, makes the widget card open this http(s) URL when clicked (it follows new_tabs).
+	Link string `yaml:"link" json:"link,omitempty"`
 	// Interval overrides how often this widget is polled (e.g. "30s", "5m"). Zero uses the widget's default.
 	Interval time.Duration `yaml:"interval" json:"-"`
 	// Insecure skips TLS certificate verification for this widget only (self-signed homelab services).
@@ -375,8 +378,17 @@ func (c *Config) problems() []configProblem {
 		if w.Interval != 0 && w.Interval < time.Second {
 			add("interval must be a duration such as 30s or 5m")
 		}
+		if w.Link != "" && !isWebURL(w.Link) {
+			add("link must be an http:// or https:// URL")
+		}
 	}
 	return out
+}
+
+// isWebURL reports whether s is an absolute http(s) URL, so a link can never be a javascript: or data: URL.
+func isWebURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // Validate reports every problem in the config at once.

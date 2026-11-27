@@ -191,6 +191,7 @@ widgets:
     type: "pihole"
     logo: "pi-hole.svg"
     url: "http://192.168.1.10/admin/api.php"
+    link: "http://192.168.1.10/admin" # optional: clicking the card opens this
     auth:
       key: "your_secret_api_key_here"
 ```
@@ -201,6 +202,7 @@ widgets:
 - `url`: *(String)* Target API endpoint URL (not required for `sys_metrics`).
 - `logo` / `icon`: *(String)* Optional custom logo filename from `logos/` or emoji text.
 - `logo_light` / `logo_dark`: *(String)* Optional theme-specific logos.
+- `link`: *(String)* (Optional) An `http://` or `https://` URL to open when the widget card is clicked (for example the service's own web UI). Opens in a new tab unless `new_tabs: false`. Without it, the card isn't clickable.
 - `auth`: *(Map)* API keys or credentials (`key`, or `username` / `password` for qBittorrent). Never sent to the browser.
 - `interval`: *(Duration)* (Optional) How often to poll this widget, e.g. `30s` or `5m`. The minimum is `5s`. Defaults to `10s` (`5m` for `speedtest`, whose results change rarely). Include the unit: a bare number is rejected.
 - `insecure`: *(Boolean)* (Optional) Skip TLS certificate verification for this widget only, for services with a self-signed certificate (Proxmox on `:8006`, for example). Prefer `tls_ca_file` if you run your own CA.

@@ -152,6 +152,32 @@ const placeCard = (container, card, id) => {
     container.insertBefore(card, next || null);
 };
 
+// syncLink makes the whole card a link when the widget has `link:` in config. A transparent anchor is laid over the
+// card (rather than turning the card into an <a>), so the link can come and go on a config reload without a rebuild.
+const syncLink = (card, wConfig) => {
+    let a = card.querySelector(':scope > .widget-link');
+    if (!wConfig.link) {
+        a?.remove();
+        card.tabIndex = 0;
+        return;
+    }
+    if (!a) {
+        a = document.createElement('a');
+        a.className = 'widget-link';
+        card.append(a);
+    }
+    a.href = wConfig.link; // validated by the server as http(s)
+    if (state.config?.new_tabs !== false) {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+    } else {
+        a.removeAttribute('target');
+        a.removeAttribute('rel');
+    }
+    a.setAttribute('aria-label', `Open ${wConfig.name || 'widget'}`);
+    card.removeAttribute('tabindex'); // the link takes keyboard focus instead of the card
+};
+
 const ensureCard = (wConfig) => {
     let card = widgetCards.get(wConfig.id);
     if (card?.isConnected) return card;
@@ -172,6 +198,7 @@ const ensureCard = (wConfig) => {
     metrics.className = 'widget-metrics';
     card.append(metrics);
 
+    syncLink(card, wConfig);
     widgetCards.set(wConfig.id, card);
     placeCard(container, card, wConfig.id);
     return card;
@@ -307,6 +334,7 @@ export const reconcileWidgets = (config) => {
         const card = widgetCards.get(id);
         if (!card || !container) continue;
         updateTooltipContent(card.querySelector('.tooltip-box'), wConfig.name || 'Widget', card.dataset.error || '');
+        syncLink(card, wConfig);
         container.append(card); // moves the node into config order; no rebuild
     }
     renderWidgets(state.widgetsData);

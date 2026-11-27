@@ -49,15 +49,20 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 		{ID: "b", Type: "nope"},
 		{ID: "c"},
 		{ID: "d", Type: "sys_metrics", Interval: 30}, // "interval: 30" decodes to 30ns: a missing unit
+		{ID: "e", Type: "sys_metrics", Link: "javascript:alert(1)"},
+		{ID: "f", Type: "sys_metrics", Link: "https://proxmox.lan:8006"}, // valid
 	}}
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("expected validation errors")
 	}
-	for _, want := range []string{`duplicate id "a"`, `unknown type "nope"`, "type is required", "interval must be a duration"} {
+	for _, want := range []string{`duplicate id "a"`, `unknown type "nope"`, "type is required", "interval must be a duration", `"e": link must be`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in:\n%v", want, err)
 		}
+	}
+	if strings.Contains(err.Error(), `"f"`) {
+		t.Errorf("a valid https link was rejected:\n%v", err)
 	}
 }
 
