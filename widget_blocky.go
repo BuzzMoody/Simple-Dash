@@ -7,52 +7,43 @@ import (
 	"strings"
 )
 
-type BlockyWidget struct{}
+func init() { RegisterWidget("blocky", newBlocky) }
 
-func (w *BlockyWidget) Fetch(ctx context.Context, client *http.Client, cfg *StandaloneWidgetConfig) ([]WidgetMetric, error) {
-	targetURL := cfg.URL
-	if !strings.HasSuffix(targetURL, "/api/stats") {
-		targetURL = strings.TrimRight(targetURL, "/") + "/api/stats"
+type blockyWidget struct {
+	client *http.Client
+	url    string
+}
+
+func newBlocky(cfg StandaloneWidgetConfig, d Deps) (Widget, error) {
+	if cfg.URL == "" {
+		return nil, ErrNoURL
 	}
-
-	var data struct {
-		Summary struct {
-			Queries int `json:"queries"`
-			Blocked int `json:"blocked"`
-		} `json:"summary"`
+	u := cfg.URL
+	if !strings.HasSuffix(u, "/api/stats") {
+		u = strings.TrimRight(u, "/") + "/api/stats"
 	}
+	return &blockyWidget{client: d.Client, url: u}, nil
+}
 
-	if err := widgetFetch(ctx, client, "GET", targetURL, nil, &data); err != nil {
+type blockyStats struct {
+	Summary struct {
+		Queries int `json:"queries"`
+		Blocked int `json:"blocked"`
+	} `json:"summary"`
+}
+
+func (w *blockyWidget) Fetch(ctx context.Context) ([]WidgetMetric, error) {
+	data, err := fetchJSON[blockyStats](ctx, w.client, w.url, nil)
+	if err != nil {
 		return nil, err
 	}
-
 	percentage := 0.0
 	if data.Summary.Queries > 0 {
-		percentage = (float64(data.Summary.Blocked) / float64(data.Summary.Queries)) * 100
+		percentage = float64(data.Summary.Blocked) / float64(data.Summary.Queries) * 100
 	}
-
 	return []WidgetMetric{
-		{
-			Key:       "queries",
-			Label:     "Queries",
-			Value:     data.Summary.Queries,
-			Formatted: formatNumber(data.Summary.Queries),
-			Icon:      "help-circle",
-		},
-		{
-			Key:       "blocked",
-			Label:     "Blocked",
-			Value:     data.Summary.Blocked,
-			Formatted: formatNumber(data.Summary.Blocked),
-			Icon:      "shield",
-		},
-		{
-			Key:       "percent",
-			Label:     "Rate",
-			Value:     percentage,
-			Formatted: fmt.Sprintf("%.1f%%", percentage),
-			Unit:      "%",
-			Icon:      "percent",
-		},
+		{Key: "queries", Label: "Queries", Value: data.Summary.Queries, Formatted: formatNumber(data.Summary.Queries), Icon: "help-circle"},
+		{Key: "blocked", Label: "Blocked", Value: data.Summary.Blocked, Formatted: formatNumber(data.Summary.Blocked), Icon: "shield"},
+		{Key: "percent", Label: "Rate", Value: percentage, Formatted: fmt.Sprintf("%.1f%%", percentage), Unit: "%", Icon: "percent"},
 	}, nil
 }

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -9,150 +12,190 @@ import (
 	"time"
 )
 
+// SysMetrics is returned by value: callers get their own copy and cannot alias the collector's cache.
 type SysMetrics struct {
 	CPU    int    `json:"cpu"`
 	RAM    int    `json:"ram"`
 	Uptime string `json:"uptime"`
 }
 
-var (
-	cpuMetricsMutex sync.Mutex
-	lastCPUTotal    float64
-	lastCPUIdle     float64
-	cachedMetrics   *SysMetrics
-	lastMetricsTime time.Time
+const (
+	sysCacheTTL   = 5 * time.Second
+	minCPUWindow  = 250 * time.Millisecond // shortest window that gives a meaningful CPU percentage
+	procStatPath  = "/proc/stat"
+	procMemPath   = "/proc/meminfo"
+	procUptimeDir = "/proc/uptime"
 )
 
-func getSysMetrics() *SysMetrics {
-	cpuMetricsMutex.Lock()
-	defer cpuMetricsMutex.Unlock()
-
-	if cachedMetrics != nil && time.Since(lastMetricsTime) < 5*time.Second {
-		return cachedMetrics
-	}
-
-	cpuUsage := getCPUUsage()
-	ramUsage := getRAMUsage()
-	uptimeStr := getUptime()
-
-	cachedMetrics = &SysMetrics{
-		CPU:    cpuUsage,
-		RAM:    ramUsage,
-		Uptime: uptimeStr,
-	}
-	lastMetricsTime = time.Now()
-	return cachedMetrics
+// cpuSampler turns two /proc/stat readings into a usage percentage.
+type cpuSampler struct {
+	mu          sync.Mutex
+	total, idle uint64
+	at          time.Time
+	read        func() ([]byte, error)
 }
 
-func getCPUUsage() int {
-	data, err := os.ReadFile("/proc/stat")
+// Prime takes the baseline reading, so the first real sample is not a meaningless 0%.
+func (s *cpuSampler) Prime() error {
+	total, idle, err := s.sample()
 	if err != nil {
-		return 0
+		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.total, s.idle, s.at = total, idle, time.Now()
+	return nil
+}
 
-	lines := strings.Split(string(data), "\n")
-	if len(lines) == 0 {
-		return 0
+// Percent returns CPU usage since the previous call. The first call after Prime waits (at most minCPUWindow, and
+// never past ctx) so the window is long enough to measure.
+func (s *cpuSampler) Percent(ctx context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.at.IsZero() {
+		total, idle, err := s.sample()
+		if err != nil {
+			return 0, err
+		}
+		s.total, s.idle, s.at = total, idle, time.Now()
 	}
+	if wait := minCPUWindow - time.Since(s.at); wait > 0 {
+		t := time.NewTimer(wait)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return 0, ctx.Err()
+		}
+	}
+	total, idle, err := s.sample()
+	if err != nil {
+		return 0, err
+	}
+	prevTotal, prevIdle := s.total, s.idle
+	s.total, s.idle, s.at = total, idle, time.Now()
+	if total <= prevTotal || idle < prevIdle {
+		return 0, errors.New("cpu counters did not advance")
+	}
+	dt, di := total-prevTotal, idle-prevIdle
+	return min(100, max(0, int(100*(dt-di)/dt))), nil
+}
 
-	fields := strings.Fields(lines[0])
+func (s *cpuSampler) sample() (total, idle uint64, err error) {
+	data, err := s.read()
+	if err != nil {
+		return 0, 0, fmt.Errorf("read %s: %w", procStatPath, err)
+	}
+	line, _, _ := bytes.Cut(data, []byte("\n"))
+	fields := strings.Fields(string(line))
 	if len(fields) < 5 || fields[0] != "cpu" {
-		return 0
+		return 0, 0, fmt.Errorf("unexpected %s format", procStatPath)
 	}
-
-	var vals [8]float64
-	for i := 0; i < 8 && i+1 < len(fields); i++ {
-		vals[i], _ = strconv.ParseFloat(fields[i+1], 64)
+	// user nice system idle iowait irq softirq steal
+	var vals [8]uint64
+	for i := 0; i < len(vals) && i+1 < len(fields); i++ {
+		v, err := strconv.ParseUint(fields[i+1], 10, 64)
+		if err != nil {
+			return 0, 0, fmt.Errorf("parse %s: %w", procStatPath, err)
+		}
+		vals[i] = v
 	}
-
-	total := vals[0] + vals[1] + vals[2] + vals[3] + vals[4] + vals[5] + vals[6] + vals[7]
-	idleTotal := vals[3] + vals[4]
-
-	if lastCPUTotal == 0 {
-		lastCPUTotal = total
-		lastCPUIdle = idleTotal
-		return 0
+	for _, v := range vals {
+		total += v
 	}
-
-	totalDiff := total - lastCPUTotal
-	idleDiff := idleTotal - lastCPUIdle
-
-	lastCPUTotal = total
-	lastCPUIdle = idleTotal
-
-	if totalDiff <= 0 {
-		return 0
-	}
-
-	cpuPercent := int(((totalDiff - idleDiff) / totalDiff) * 100)
-	if cpuPercent < 0 {
-		cpuPercent = 0
-	}
-	if cpuPercent > 100 {
-		cpuPercent = 100
-	}
-
-	return cpuPercent
+	return total, vals[3] + vals[4], nil
 }
 
-func getRAMUsage() int {
-	data, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return 0
-	}
+// sysCollector reads host metrics, caching them briefly so several widgets share one reading.
+type sysCollector struct {
+	cpu        cpuSampler
+	readMem    func() ([]byte, error)
+	readUptime func() ([]byte, error)
 
-	var memTotal, memAvailable float64
-	lines := strings.Split(string(data), "\n")
-	for _, line := range lines {
+	mu     sync.Mutex
+	cached SysMetrics
+	at     time.Time
+}
+
+func newSysCollector() *sysCollector {
+	return &sysCollector{
+		cpu:        cpuSampler{read: func() ([]byte, error) { return os.ReadFile(procStatPath) }},
+		readMem:    func() ([]byte, error) { return os.ReadFile(procMemPath) },
+		readUptime: func() ([]byte, error) { return os.ReadFile(procUptimeDir) },
+	}
+}
+
+func (c *sysCollector) Prime() error { return c.cpu.Prime() }
+
+func (c *sysCollector) Read(ctx context.Context) (SysMetrics, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.at.IsZero() && time.Since(c.at) < sysCacheTTL {
+		return c.cached, nil
+	}
+	cpu, err := c.cpu.Percent(ctx)
+	if err != nil {
+		return SysMetrics{}, err
+	}
+	ram, err := c.ramPercent()
+	if err != nil {
+		return SysMetrics{}, err
+	}
+	up, err := c.uptime()
+	if err != nil {
+		return SysMetrics{}, err
+	}
+	c.cached, c.at = SysMetrics{CPU: cpu, RAM: ram, Uptime: up}, time.Now()
+	return c.cached, nil
+}
+
+func (c *sysCollector) ramPercent() (int, error) {
+	data, err := c.readMem()
+	if err != nil {
+		return 0, fmt.Errorf("read %s: %w", procMemPath, err)
+	}
+	var total, avail uint64
+	for line := range strings.Lines(string(data)) {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
 		}
-		if fields[0] == "MemTotal:" {
-			fmt.Sscanf(fields[1], "%f", &memTotal)
-		} else if fields[0] == "MemAvailable:" {
-			fmt.Sscanf(fields[1], "%f", &memAvailable)
+		switch fields[0] {
+		case "MemTotal:":
+			total, _ = strconv.ParseUint(fields[1], 10, 64)
+		case "MemAvailable:":
+			avail, _ = strconv.ParseUint(fields[1], 10, 64)
 		}
 	}
-
-	if memTotal == 0 {
-		return 0
+	if total == 0 || avail > total {
+		return 0, fmt.Errorf("unexpected %s contents", procMemPath)
 	}
-
-	memUsed := memTotal - memAvailable
-	ramPercent := int((memUsed / memTotal) * 100)
-	if ramPercent < 0 {
-		ramPercent = 0
-	}
-	if ramPercent > 100 {
-		ramPercent = 100
-	}
-
-	return ramPercent
+	return int((total - avail) * 100 / total), nil
 }
 
-func getUptime() string {
-	data, err := os.ReadFile("/proc/uptime")
+func (c *sysCollector) uptime() (string, error) {
+	data, err := c.readUptime()
 	if err != nil {
-		return "0m"
+		return "", fmt.Errorf("read %s: %w", procUptimeDir, err)
 	}
-
 	fields := strings.Fields(string(data))
 	if len(fields) == 0 {
-		return "0m"
+		return "", fmt.Errorf("unexpected %s contents", procUptimeDir)
 	}
+	secs, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil {
+		return "", fmt.Errorf("parse %s: %w", procUptimeDir, err)
+	}
+	return formatUptime(time.Duration(secs * float64(time.Second))), nil
+}
 
-	var uptimeSec float64
-	fmt.Sscanf(fields[0], "%f", &uptimeSec)
-
-	days := int(uptimeSec) / (24 * 3600)
-	hours := (int(uptimeSec) % (24 * 3600)) / 3600
-	minutes := (int(uptimeSec) % 3600) / 60
-
-	if days > 0 {
+func formatUptime(d time.Duration) string {
+	total := int(d / time.Minute)
+	days, hours, minutes := total/(24*60), (total/60)%24, total%60
+	switch {
+	case days > 0:
 		return fmt.Sprintf("%dd %dh", days, hours)
-	}
-	if hours > 0 {
+	case hours > 0:
 		return fmt.Sprintf("%dh %dm", hours, minutes)
 	}
 	return fmt.Sprintf("%dm", minutes)

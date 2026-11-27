@@ -2,183 +2,149 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
 	"io"
-	"log"
 	"net/http"
+	"os"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
-var (
-	globalClient = &http.Client{
-		Timeout: 3 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			// Prevent HTTPS to HTTP scheme downgrades from following into closed or dead ports
-			if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme == "http" {
-				return http.ErrUseLastResponse
-			}
-			if len(via) >= 10 {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
-	}
-	widgetClient = &http.Client{Timeout: 5 * time.Second}
-
-	statusCache  atomic.Pointer[map[string]ServiceStatus]
-	widgetsCache atomic.Pointer[map[string]WidgetResult]
+const (
+	probeTimeout          = 3 * time.Second
+	maxConcurrentProbes   = 10
+	healthCheckInterval   = 60 * time.Second
+	responseHeaderTimeout = 4 * time.Second
 )
 
-func checkHealth() {
-	cfg := configCache.Load()
-	if cfg == nil {
-		return
+// probeRedirectPolicy stops at HTTPS->HTTP downgrades (which usually land on a closed port) and after 10 hops.
+func probeRedirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme == "http" {
+		return http.ErrUseLastResponse
 	}
+	if len(via) >= 10 {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
 
-	newStatus := make(map[string]ServiceStatus)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
+// clientSet holds the HTTP clients for one config generation: strict ones (system roots plus tls_ca_file) and
+// insecure ones for targets that opt in with insecure: true.
+type clientSet struct {
+	probe, probeInsecure *http.Client
+	fetch, fetchInsecure *http.Client
+	transports           []*http.Transport
+}
 
-	sem := make(chan struct{}, 10) // Bounded concurrency: max 10 concurrent HTTP probes
+func newClientSet(caFile string) (*clientSet, error) {
+	var roots *x509.CertPool // nil means the system roots
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("tls_ca_file: %w", errors.Unwrap(err))
+		}
+		roots, err = x509.SystemCertPool()
+		if err != nil {
+			roots = x509.NewCertPool()
+		}
+		if !roots.AppendCertsFromPEM(pem) {
+			return nil, errors.New("tls_ca_file: no PEM certificates found")
+		}
+	}
+	strict, insecure := newTransport(roots, false), newTransport(nil, true)
+	return &clientSet{
+		probe:         &http.Client{Timeout: probeTimeout, Transport: strict, CheckRedirect: probeRedirectPolicy},
+		probeInsecure: &http.Client{Timeout: probeTimeout, Transport: insecure, CheckRedirect: probeRedirectPolicy},
+		fetch:         &http.Client{Timeout: widgetFetchTimeout, Transport: strict},
+		fetchInsecure: &http.Client{Timeout: widgetFetchTimeout, Transport: insecure},
+		transports:    []*http.Transport{strict, insecure},
+	}, nil
+}
 
-	for _, s := range cfg.Services {
+func newTransport(roots *x509.CertPool, insecure bool) *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = 4
+	t.ResponseHeaderTimeout = responseHeaderTimeout
+	t.TLSClientConfig = &tls.Config{
+		RootCAs:            roots,
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: insecure, //nolint:gosec // only used for targets that set insecure: true
+	}
+	return t
+}
+
+func (c *clientSet) probeFor(insecure bool) *http.Client {
+	if insecure {
+		return c.probeInsecure
+	}
+	return c.probe
+}
+
+func (c *clientSet) fetchFor(insecure bool) *http.Client {
+	if insecure {
+		return c.fetchInsecure
+	}
+	return c.fetch
+}
+
+func (c *clientSet) closeIdle() {
+	for _, t := range c.transports {
+		t.CloseIdleConnections()
+	}
+}
+
+// checkHealth probes every service once. Any response below 500 counts as up (401/403/404 still prove it's alive).
+func checkHealth(ctx context.Context, rt *Runtime) map[string]ServiceStatus {
+	status := make(map[string]ServiceStatus)
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		sem = make(chan struct{}, maxConcurrentProbes)
+	)
+	for _, s := range rt.Config.Services {
 		if s.URL == "" {
 			continue
 		}
 		wg.Add(1)
-		go func(srv Service) {
+		go func() {
 			defer wg.Done()
-
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
 			defer func() { <-sem }()
 
-			start := time.Now()
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-
-			req, err := http.NewRequestWithContext(ctx, "GET", srv.URL, nil)
-			isUp := false
-			latencyMs := 0
-			if err == nil {
-				if resp, err := globalClient.Do(req); err == nil {
-					if resp.StatusCode < 500 {
-						isUp = true
-					}
-					io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-					resp.Body.Close()
-					if cfg.ShowPing {
-						latencyMs = int(time.Since(start).Milliseconds())
-						if latencyMs == 0 {
-							latencyMs = 1
-						}
-					}
-				}
-			}
-
-			status := ServiceStatus{IsUp: isUp, Latency: latencyMs}
-
+			st := probe(ctx, rt.clients.probeFor(s.Insecure), s.URL, rt.Config.ShowPing)
 			mu.Lock()
-			newStatus[srv.URL] = status
+			status[s.URL] = st
 			mu.Unlock()
-		}(s)
+		}()
 	}
 	wg.Wait()
-	statusCache.Store(&newStatus)
+	return status
 }
 
-func pollWidgets() {
-	cfg := configCache.Load()
-	if cfg == nil || len(cfg.Widgets) == 0 {
-		return
-	}
-
-	newWidgetsStatus := make(map[string]WidgetResult)
-	var wWg sync.WaitGroup
-	var wMu sync.Mutex
-
-	sem := make(chan struct{}, 5) // Bounded concurrency for widget APIs
-
-	for _, w := range cfg.Widgets {
-		if w.Type == "" {
-			continue
-		}
-		if parser, exists := widgetRegistry[w.Type]; exists {
-			wWg.Add(1)
-			go func(widget StandaloneWidgetConfig) {
-				defer wWg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-
-				wCtx, wCancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer wCancel()
-
-				if metrics, err := parser.Fetch(wCtx, widgetClient, &widget); err == nil {
-					for i := range metrics {
-						if lblCfg, ok := widget.Labels[metrics[i].Key]; ok && lblCfg.Title != nil {
-							metrics[i].Label = *lblCfg.Title
-						}
-					}
-					wMu.Lock()
-					newWidgetsStatus[widget.ID] = WidgetResult{Metrics: metrics}
-					wMu.Unlock()
-				} else {
-					log.Printf("Widget fetch error for %s (%s): %v", widget.Name, widget.ID, err)
-				}
-			}(w)
-		}
-	}
-	wWg.Wait()
-	widgetsCache.Store(&newWidgetsStatus)
-}
-
-func broadcastServicesStatus() {
-	status := statusCache.Load()
-	if status == nil {
-		return
-	}
-	data, err := json.Marshal(status)
+func probe(ctx context.Context, c *http.Client, url string, withLatency bool) ServiceStatus {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return
+		return ServiceStatus{}
 	}
-	clientHub.BroadcastEvent("services", string(data))
-}
-
-func broadcastWidgetsStatus() {
-	wStat := widgetsCache.Load()
-	if wStat == nil {
-		return
-	}
-	data, err := json.Marshal(wStat)
+	start := time.Now()
+	resp, err := c.Do(req)
 	if err != nil {
-		return
+		return ServiceStatus{}
 	}
-	clientHub.BroadcastEvent("widgets", string(data))
-}
-
-func startHealthChecker() {
-	// Standard service health ping ticker (every 60 seconds)
-	ticker := time.NewTicker(60 * time.Second)
-	go func() {
-		checkHealth()
-		broadcastServicesStatus()
-		for range ticker.C {
-			checkHealth()
-			broadcastServicesStatus()
-		}
-	}()
-}
-
-func startWidgetsChecker() {
-	// Fast telemetry ticker for widgets (every 10 seconds, bounded >= 5s per Rule 1)
-	ticker := time.NewTicker(10 * time.Second)
-	go func() {
-		pollWidgets()
-		broadcastWidgetsStatus()
-		for range ticker.C {
-			pollWidgets()
-			broadcastWidgetsStatus()
-		}
-	}()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	st := ServiceStatus{IsUp: resp.StatusCode < 500}
+	if withLatency && st.IsUp {
+		st.Latency = max(1, int(time.Since(start).Milliseconds()))
+	}
+	return st
 }

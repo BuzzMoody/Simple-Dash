@@ -1,3 +1,6 @@
+// Tooltip positioning. Bounds are computed lazily, when a tooltip is about to show, so nothing measures the page in
+// the background (the old MutationObserver re-measured every card each time the clock ticked).
+
 export const updateTooltipBounds = (target) => {
     if (!target) return;
     const rect = target.getBoundingClientRect();
@@ -29,34 +32,20 @@ export const updateTooltipBounds = (target) => {
     target.style.setProperty('--tooltip-left', leftPos);
 };
 
-export const updateAllTooltips = () => {
-    document.querySelectorAll('[data-tooltip], .service-card').forEach(updateTooltipBounds);
-};
-
-let tooltipTimeout;
-export const debouncedUpdateTooltips = () => {
-    clearTimeout(tooltipTimeout);
-    tooltipTimeout = setTimeout(updateAllTooltips, 50);
-};
-
 export const initTooltips = () => {
-    window.addEventListener('resize', debouncedUpdateTooltips, { passive: true });
-    new MutationObserver(debouncedUpdateTooltips).observe(document.body, { childList: true, subtree: true });
-
-    const handleTooltipInteraction = (e) => {
-        const target = e.target.closest('[data-tooltip], .service-card');
+    const show = (e) => {
+        const target = e.target.closest?.('[data-tooltip], .service-card, .widget-card');
         if (target) {
             target.classList.remove('hide-tooltip');
             updateTooltipBounds(target);
         }
     };
 
-    document.addEventListener('mouseover', handleTooltipInteraction, { passive: true });
-    document.addEventListener('touchstart', handleTooltipInteraction, { passive: true });
-    document.addEventListener('focusin', handleTooltipInteraction, { passive: true });
+    document.addEventListener('pointerover', show, { passive: true });
+    document.addEventListener('focusin', show, { passive: true });
 
     document.addEventListener('click', (e) => {
-        const target = e.target.closest('[data-tooltip], .service-card');
+        const target = e.target.closest?.('[data-tooltip], .service-card');
         if (target) {
             target.classList.add('hide-tooltip');
             target.blur();
@@ -73,14 +62,8 @@ export const initMobileMenu = () => {
     if (mobileMenuBtn && closeMenuBtn && headerRight && sidebarOverlay) {
         const toggleMenu = (e) => {
             if (e) e.stopPropagation();
-            const isOpen = headerRight.classList.contains('show');
-            if (isOpen) {
-                headerRight.classList.remove('show');
-                sidebarOverlay.classList.remove('show');
-            } else {
-                headerRight.classList.add('show');
-                sidebarOverlay.classList.add('show');
-            }
+            const isOpen = headerRight.classList.toggle('show');
+            sidebarOverlay.classList.toggle('show', isOpen);
         };
 
         mobileMenuBtn.addEventListener('click', toggleMenu);

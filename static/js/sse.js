@@ -1,75 +1,75 @@
-import { updateStatusIndicators } from './components/services.js';
-import { renderWidgets } from './components/widgets.js';
+// Live updates over Server-Sent Events.
+//
+// The browser reconnects by itself (the server sends `retry: 3000`), so a dropped connection is not closed here.
+// Only a fatal failure (EventSource.CLOSED, e.g. a non-200 answer) falls back to manual reconnects with exponential
+// backoff and jitter. Every (re)connect starts with an `init` snapshot carrying the config revision; if it differs from
+// the config this page holds, the page refetches it (the server may have restarted with a new config).
 
-let statusSource = null;
+let source = null;
+let knownRev = null;
+let backoff = 1000;
+let retryTimer = 0;
 
-export const initSSE = (onConfigReload) => {
-    if (statusSource) {
-        statusSource.close();
+export const setKnownConfigRev = (rev) => {
+    knownRev = rev || null;
+};
+
+const parse = (event) => {
+    try {
+        return JSON.parse(event.data);
+    } catch (err) {
+        console.error(`SSE ${event.type} parse error:`, err);
+        return null;
     }
-    statusSource = new EventSource('/api/status/stream');
+};
 
-    statusSource.onopen = () => {
-        document.querySelectorAll('.status-dot').forEach(dot => dot.classList.remove('disconnected'));
-    };
+export const initSSE = (handlers) => {
+    clearTimeout(retryTimer);
+    source?.close();
+    source = new EventSource('/api/status/stream');
+    const es = source;
 
-    statusSource.addEventListener('init', (event) => {
-        try {
-            const data = JSON.parse(event.data);
-            if (data.services) updateStatusIndicators(data.services);
-            if (data.widgets) renderWidgets(data.widgets);
-        } catch (e) {
-            console.error("SSE init parse error:", e);
+    es.addEventListener('open', () => {
+        backoff = 1000;
+        handlers.onConnection('live');
+    });
+
+    es.addEventListener('error', () => {
+        if (es !== source) return;
+        if (es.readyState === EventSource.CLOSED) {
+            handlers.onConnection('offline');
+            const delay = backoff + Math.random() * 500;
+            backoff = Math.min(backoff * 2, 30000);
+            retryTimer = setTimeout(() => initSSE(handlers), delay);
+        } else {
+            handlers.onConnection('reconnecting'); // the browser is retrying on its own
         }
     });
 
-    statusSource.addEventListener('services', (event) => {
-        try {
-            const services = JSON.parse(event.data);
-            updateStatusIndicators(services);
-        } catch (e) {
-            console.error("SSE services parse error:", e);
-        }
+    es.addEventListener('init', (e) => {
+        const data = parse(e);
+        if (!data) return;
+        const configChanged = knownRev !== null && !!data.config_rev && data.config_rev !== knownRev;
+        handlers.onInit(data, configChanged);
     });
 
-    statusSource.addEventListener('widgets', (event) => {
-        try {
-            const widgets = JSON.parse(event.data);
-            renderWidgets(widgets);
-        } catch (e) {
-            console.error("SSE widgets parse error:", e);
-        }
+    es.addEventListener('services', (e) => {
+        const data = parse(e);
+        if (data) handlers.onServices(data);
     });
 
-    statusSource.addEventListener('config_reload', () => {
-        if (typeof onConfigReload === 'function') {
-            onConfigReload();
-        }
+    es.addEventListener('widget', (e) => {
+        const data = parse(e);
+        if (data?.id) handlers.onWidget(data.id, data.result);
     });
 
-    // Fallback for standard message events
-    statusSource.onmessage = (event) => {
-        try {
-            const data = JSON.parse(event.data);
-            if (data.event === 'config_reload') {
-                if (typeof onConfigReload === 'function') onConfigReload();
-                return;
-            }
-            if (data.services !== undefined) {
-                updateStatusIndicators(data.services);
-                if (data.widgets) renderWidgets(data.widgets);
-            } else {
-                updateStatusIndicators(data);
-            }
-        } catch (e) {
-            // Ignored if non-JSON heartbeat
-        }
-    };
+    es.addEventListener('config_reload', (e) => {
+        const data = parse(e);
+        if (data) handlers.onConfigReload(data.config_rev);
+    });
 
-    statusSource.onerror = (error) => {
-        console.error("SSE Error:", error);
-        statusSource.close();
-        document.querySelectorAll('.status-dot').forEach(dot => dot.classList.add('disconnected'));
-        setTimeout(() => initSSE(onConfigReload), 5000);
-    };
+    es.addEventListener('config_error', (e) => {
+        const data = parse(e);
+        if (data) handlers.onConfigError(data.errors || []);
+    });
 };

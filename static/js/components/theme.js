@@ -47,12 +47,13 @@ export const toggleTheme = () => {
     document.querySelectorAll('.widget-card').forEach(wCard => {
         const tooltipBox = wCard.querySelector('.tooltip-box');
         if (tooltipBox && tooltipBox.getAttribute('data-name')) {
-            updateTooltipContent(tooltipBox, tooltipBox.getAttribute('data-name'));
+            updateTooltipContent(tooltipBox, tooltipBox.getAttribute('data-name'), wCard.dataset.error || '');
         }
     });
 };
 
-export const updateTooltipContent = (tooltipEl, name) => {
+// detail (optional) is appended after the name, e.g. a widget's last fetch error.
+export const updateTooltipContent = (tooltipEl, name, detail = '') => {
     if (!tooltipEl || !name) return;
     tooltipEl.setAttribute('data-name', name);
     tooltipEl.innerHTML = '';
@@ -102,4 +103,11 @@ export const updateTooltipContent = (tooltipEl, name) => {
     const textSpan = document.createElement('span');
     textSpan.textContent = name;
     tooltipEl.appendChild(textSpan);
+
+    if (detail) {
+        const detailSpan = document.createElement('span');
+        detailSpan.className = 'tooltip-detail';
+        detailSpan.textContent = ` • ${detail}`;
+        tooltipEl.appendChild(detailSpan);
+    }
 };

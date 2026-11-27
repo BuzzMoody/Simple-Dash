@@ -1,7 +1,12 @@
-// Centralised reactive state management for Simple Dash
+// Shared UI state for Simple Dash: a plain module object. Renderers read it directly and are called explicitly; there
+// is no subscription mechanism (the old one was never used).
 
 const getStorageItem = (key, fallback) => {
-    return localStorage.getItem(key) || fallback;
+    try {
+        return localStorage.getItem(key) || fallback;
+    } catch {
+        return fallback; // storage blocked (private mode, sandboxed preview)
+    }
 };
 
 export const state = {
@@ -12,31 +17,9 @@ export const state = {
     searchQuery: '',
     serviceStatus: {},
     previousServiceStatus: null,
-    widgetsData: {},
-    weatherData: null,
+    widgetsData: {},       // last result per widget id, so a config reload re-renders without waiting for a poll
+    configErrors: [],      // problems reported by the server (shown as announcements)
+    connection: 'connecting',
 };
 
-const listeners = new Map();
-
-export const subscribe = (key, callback) => {
-    if (!listeners.has(key)) {
-        listeners.set(key, new Set());
-    }
-    listeners.get(key).add(callback);
-    return () => listeners.get(key).delete(callback);
-};
-
-export const setState = (updates) => {
-    const changedKeys = [];
-    for (const [key, value] of Object.entries(updates)) {
-        if (state[key] !== value) {
-            state[key] = value;
-            changedKeys.push(key);
-        }
-    }
-    changedKeys.forEach(key => {
-        if (listeners.has(key)) {
-            listeners.get(key).forEach(cb => cb(state[key], state));
-        }
-    });
-};
+export const setState = (updates) => Object.assign(state, updates);

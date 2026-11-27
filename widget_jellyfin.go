@@ -2,44 +2,44 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"net/http"
 )
 
-type JellyfinWidget struct{}
+func init() { RegisterWidget("jellyfin", newJellyfin) }
 
-func (w *JellyfinWidget) Fetch(ctx context.Context, client *http.Client, cfg *StandaloneWidgetConfig) ([]WidgetMetric, error) {
-	headers := make(map[string]string)
-	if key, ok := cfg.Auth["key"]; ok && key != "" {
-		headers["X-MediaBrowser-Token"] = key
+type jellyfinWidget struct {
+	client *http.Client
+	url    string
+	hdr    http.Header
+}
+
+func newJellyfin(cfg StandaloneWidgetConfig, d Deps) (Widget, error) {
+	if cfg.URL == "" {
+		return nil, ErrNoURL
 	}
+	hdr := http.Header{}
+	if key := cfg.Auth["key"]; key != "" {
+		hdr.Set("X-MediaBrowser-Token", key)
+	}
+	return &jellyfinWidget{client: d.Client, url: cfg.URL, hdr: hdr}, nil
+}
 
-	var sessions []map[string]interface{}
-	err := widgetFetch(ctx, client, "GET", cfg.URL, headers, &sessions)
+// jellyfinSession decodes only what is counted; a null NowPlayingItem decodes to a nil pointer.
+type jellyfinSession struct {
+	NowPlayingItem *json.RawMessage `json:"NowPlayingItem"`
+}
+
+func (w *jellyfinWidget) Fetch(ctx context.Context) ([]WidgetMetric, error) {
+	sessions, err := fetchJSON[[]jellyfinSession](ctx, w.client, w.url, w.hdr)
 	if err != nil {
-		if err.Error() == "widget requires a url" {
-			return nil, fmt.Errorf("jellyfin widget requires a url")
-		}
-		if len(err.Error()) >= 19 && (err.Error() == "api returned status 400" || err.Error()[:19] == "api returned status") {
-			return nil, fmt.Errorf("jellyfin %v", err)
-		}
 		return nil, err
 	}
-
-	activeStreams := 0
+	active := 0
 	for _, s := range sessions {
-		if _, ok := s["NowPlayingItem"]; ok && s["NowPlayingItem"] != nil {
-			activeStreams++
+		if s.NowPlayingItem != nil {
+			active++
 		}
 	}
-
-	return []WidgetMetric{
-		{
-			Key:       "streams",
-			Label:     "Active Streams",
-			Value:     activeStreams,
-			Formatted: formatNumber(activeStreams),
-			Icon:      "play",
-		},
-	}, nil
+	return []WidgetMetric{{Key: "streams", Label: "Active Streams", Value: active, Formatted: formatNumber(active), Icon: "play"}}, nil
 }

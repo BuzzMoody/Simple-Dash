@@ -1,54 +1,72 @@
 package main
 
 import (
-	"log"
-	"strings"
+	"context"
+	"path/filepath"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 )
 
-func startConfigWatcher() {
-	watcher, err := fsnotify.NewWatcher()
+const (
+	configDebounce     = 150 * time.Millisecond
+	configPollFallback = 5 * time.Second
+)
+
+// watchConfig reloads config.yaml when it changes. Everything happens on this one goroutine, so reloads are
+// serialised and the debounce timer needs no locking. It returns when ctx is cancelled.
+func (a *App) watchConfig(ctx context.Context) {
+	dir, name := filepath.Dir(a.configPath), filepath.Base(a.configPath)
+
+	w, err := fsnotify.NewWatcher()
+	if err == nil {
+		if err = w.Add(dir); err != nil {
+			w.Close()
+		}
+	}
 	if err != nil {
-		log.Printf("Failed to create fsnotify watcher: %v. Falling back to polling.", err)
-		ticker := time.NewTicker(5 * time.Second)
-		go func() {
-			for range ticker.C {
-				reloadConfigIfModified()
-			}
-		}()
+		a.log.Warn("config watcher unavailable; polling instead", "err", err, "every", configPollFallback)
+		a.pollConfig(ctx)
 		return
 	}
+	defer w.Close()
 
-	go func() {
-		defer watcher.Close()
-		var timer *time.Timer
-		for {
-			select {
-			case event, ok := <-watcher.Events:
-				if !ok {
-					return
-				}
-				if strings.HasSuffix(event.Name, "config.yaml") && (event.Has(fsnotify.Write) || event.Has(fsnotify.Create)) {
-					if timer != nil {
-						timer.Stop()
-					}
-					timer = time.AfterFunc(100*time.Millisecond, func() {
-						reloadConfigIfModified()
-					})
-				}
-			case err, ok := <-watcher.Errors:
-				if !ok {
-					return
-				}
-				log.Printf("Config watcher error: %v", err)
+	var debounce <-chan time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-w.Events:
+			if !ok {
+				return
 			}
+			// "..data" is the symlink Kubernetes swaps when a ConfigMap changes. Rename/Remove cover editors that
+			// save by writing a temp file and renaming it over the original.
+			base := filepath.Base(ev.Name)
+			if (base == name || base == "..data") && ev.Has(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) {
+				debounce = time.After(configDebounce)
+			}
+		case <-debounce:
+			debounce = nil
+			a.reloadConfig()
+		case err, ok := <-w.Errors:
+			if !ok {
+				return
+			}
+			a.log.Warn("config watcher error", "err", err)
 		}
-	}()
+	}
+}
 
-	err = watcher.Add("data")
-	if err != nil {
-		log.Printf("Failed to add data directory to watcher: %v", err)
+func (a *App) pollConfig(ctx context.Context) {
+	t := time.NewTicker(configPollFallback)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			a.reloadConfig() // cheap: unchanged content is recognised by its hash
+		}
 	}
 }

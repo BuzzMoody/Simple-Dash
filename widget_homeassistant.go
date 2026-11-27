@@ -6,39 +6,38 @@ import (
 	"net/http"
 )
 
-type HomeAssistantWidget struct{}
+func init() { RegisterWidget("homeassistant", newHomeAssistant) }
 
-func (w *HomeAssistantWidget) Fetch(ctx context.Context, client *http.Client, cfg *StandaloneWidgetConfig) ([]WidgetMetric, error) {
-	headers := map[string]string{
-		"Content-Type": "application/json",
-	}
-	if key, ok := cfg.Auth["key"]; ok && key != "" {
-		headers["Authorization"] = "Bearer " + key
-	}
+type homeAssistantWidget struct {
+	client *http.Client
+	url    string
+	hdr    http.Header
+}
 
-	var state struct {
-		State      string                 `json:"state"`
-		Attributes map[string]interface{} `json:"attributes"`
+func newHomeAssistant(cfg StandaloneWidgetConfig, d Deps) (Widget, error) {
+	if cfg.URL == "" {
+		return nil, ErrNoURL
 	}
+	hdr := http.Header{"Accept": {"application/json"}}
+	if key := cfg.Auth["key"]; key != "" {
+		hdr.Set("Authorization", "Bearer "+key)
+	}
+	return &homeAssistantWidget{client: d.Client, url: cfg.URL, hdr: hdr}, nil
+}
 
-	if err := widgetFetch(ctx, client, "GET", cfg.URL, headers, &state); err != nil {
+type homeAssistantState struct {
+	State      string         `json:"state"`
+	Attributes map[string]any `json:"attributes"`
+}
+
+func (w *homeAssistantWidget) Fetch(ctx context.Context) ([]WidgetMetric, error) {
+	state, err := fetchJSON[homeAssistantState](ctx, w.client, w.url, w.hdr)
+	if err != nil {
 		return nil, err
 	}
-
-	unit := ""
-	if state.Attributes != nil {
-		if u, ok := state.Attributes["unit_of_measurement"]; ok {
-			unit = fmt.Sprintf(" %v", u)
-		}
+	formatted := state.State
+	if u, ok := state.Attributes["unit_of_measurement"]; ok && u != nil {
+		formatted = fmt.Sprintf("%s %v", state.State, u)
 	}
-
-	return []WidgetMetric{
-		{
-			Key:       "state",
-			Label:     "State",
-			Value:     state.State,
-			Formatted: fmt.Sprintf("%s%s", state.State, unit),
-			Icon:      "layers",
-		},
-	}, nil
+	return []WidgetMetric{{Key: "state", Label: "State", Value: state.State, Formatted: formatted, Icon: "layers"}}, nil
 }

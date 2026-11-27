@@ -2,71 +2,45 @@ package main
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"os"
-	"sync/atomic"
+	"path/filepath"
 	"time"
 )
 
-var releasesCache atomic.Pointer[[]byte]
+// releasesTimeout applies to a client of its own: the probe client's 3s would cut GitHub calls short.
+const releasesTimeout = 10 * time.Second
 
-func releasesHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	if data := releasesCache.Load(); data != nil {
-		w.Write(*data)
+func (a *App) refreshReleases(ctx context.Context) {
+	// On the first run, a fresh enough disk cache saves a GitHub call (and its rate limit) on every restart.
+	if a.releases.Load() == nil {
+		if info, err := os.Stat(a.releasesCache); err == nil && time.Since(info.ModTime()) < time.Hour {
+			if body, err := os.ReadFile(a.releasesCache); err == nil {
+				a.releases.Store(&body)
+				return
+			}
+		}
+	}
+
+	hdr := http.Header{"Accept": {"application/vnd.github+json"}}
+	if rt := a.rt.Load(); rt != nil && rt.Config.GithubToken != "" {
+		hdr.Set("Authorization", "Bearer "+rt.Config.GithubToken)
+	}
+	ctx, cancel := context.WithTimeout(ctx, releasesTimeout)
+	defer cancel()
+	body, err := fetchBody(ctx, a.releasesClient, a.releasesURL, hdr)
+	if err != nil {
+		if ctx.Err() == nil {
+			a.log.Warn("could not fetch releases", "err", err)
+		}
 		return
 	}
-	w.Write([]byte("[]"))
-}
-
-func startReleasesFetcher() {
-	fetch := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/BuzzMoody/Simple-Dash/releases", nil)
-		if err != nil {
-			return
-		}
-
-		var token string
-		if cfg := configCache.Load(); cfg != nil {
-			token = cfg.GithubToken
-		}
-		if token != "" {
-			req.Header.Set("Authorization", "token "+token)
-		}
-
-		resp, err := globalClient.Do(req)
-		if err != nil {
-			return
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == 200 {
-			if body, err := io.ReadAll(resp.Body); err == nil {
-				releasesCache.Store(&body)
-				os.MkdirAll("data/.cache", 0755)
-				os.WriteFile("data/.cache/releases.json", body, 0644)
-			}
-		}
+	a.releases.Store(&body)
+	if err := os.MkdirAll(filepath.Dir(a.releasesCache), 0o755); err != nil {
+		a.log.Debug("releases cache dir", "err", err)
+		return
 	}
-
-	go func() {
-		if info, err := os.Stat("data/.cache/releases.json"); err == nil {
-			if time.Since(info.ModTime()) < 1*time.Hour {
-				if body, err := os.ReadFile("data/.cache/releases.json"); err == nil {
-					releasesCache.Store(&body)
-				}
-			}
-		}
-
-		if releasesCache.Load() == nil {
-			fetch()
-		}
-
-		for range time.Tick(1 * time.Hour) {
-			fetch()
-		}
-	}()
+	if err := os.WriteFile(a.releasesCache, body, 0o644); err != nil {
+		a.log.Debug("releases cache write", "err", err)
+	}
 }

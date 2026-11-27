@@ -165,33 +165,45 @@ export const createServiceCard = (service, groupKey) => {
         card.appendChild(flare);
     }
 
-    let hoverFrame;
-    card.addEventListener('mousemove', (e) => {
-        if (hoverFrame) cancelAnimationFrame(hoverFrame);
-        hoverFrame = requestAnimationFrame(() => {
-            const rect = card.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            const y = e.clientY - rect.top;
-
-            const centerX = rect.width / 2;
-            const centerY = rect.height / 2;
-
-            const rotateX = ((y - centerY) / centerY) * -10;
-            const rotateY = ((x - centerX) / centerX) * 10;
-
-            card.style.setProperty('--rx', `${rotateX}deg`);
-            card.style.setProperty('--ry', `${rotateY}deg`);
-        });
-    });
-
-    card.addEventListener('mouseleave', () => {
-        if (hoverFrame) cancelAnimationFrame(hoverFrame);
-        card.style.setProperty('--rx', `0deg`);
-        card.style.setProperty('--ry', `0deg`);
-    });
-
     return card;
 };
+
+// One delegated pointer handler tilts whichever card is under the pointer, instead of two closures per card that
+// were rebuilt on every re-render. Call once at startup.
+let tiltBound = false;
+export const initCardTilt = (container) => {
+    if (!container || tiltBound) return;
+    tiltBound = true;
+    let frame = 0;
+    let active = null;
+    const reset = (card) => {
+        card.style.setProperty('--rx', '0deg');
+        card.style.setProperty('--ry', '0deg');
+    };
+    container.addEventListener('pointermove', (e) => {
+        if (e.pointerType !== 'mouse') return;
+        const card = e.target.closest('.service-card');
+        if (active && active !== card) reset(active);
+        active = card;
+        if (!card) return;
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+            const rect = card.getBoundingClientRect();
+            const cx = rect.width / 2;
+            const cy = rect.height / 2;
+            card.style.setProperty('--rx', `${((e.clientY - rect.top - cy) / cy) * -10}deg`);
+            card.style.setProperty('--ry', `${((e.clientX - rect.left - cx) / cx) * 10}deg`);
+        });
+    }, { passive: true });
+    container.addEventListener('pointerleave', () => {
+        cancelAnimationFrame(frame);
+        if (active) reset(active);
+        active = null;
+    }, { passive: true });
+};
+
+// Ping latency bands map to theme tones (colours live in style.css, per theme).
+const pingTone = (latency) => (latency > 300 ? 'danger' : latency > 150 ? 'warn' : latency > 50 ? 'fair' : 'ok');
 
 export const updateCardStatus = (card, isUp, latency, dot) => {
     const config = state.config;
@@ -219,21 +231,14 @@ export const updateCardStatus = (card, isUp, latency, dot) => {
     }
 
     if (showPing) {
-        let pingColor = '#39c55c';
-        if (latency > 300) {
-            pingColor = '#d64242';
-        } else if (latency > 150) {
-            pingColor = '#f59e0b';
-        } else if (latency > 50) {
-            pingColor = '#eab308';
-        }
+        const tone = pingTone(latency);
 
         if (layout === 'list') {
             if (dot) {
                 if (dot.className !== 'status-ping') dot.className = 'status-ping';
                 const pingText = latency + ' ms';
                 if (dot.textContent !== pingText) dot.textContent = pingText;
-                if (dot.style.color !== pingColor) dot.style.color = pingColor;
+                if (dot.dataset.tone !== tone) dot.dataset.tone = tone;
             }
         } else {
             const desc = card.getAttribute('data-desc') || '';
@@ -250,10 +255,7 @@ export const updateCardStatus = (card, isUp, latency, dot) => {
                 }
                 const pingText = latency + ' ms';
                 if (pingSpan.textContent !== pingText) pingSpan.textContent = pingText;
-                if (pingSpan.style.color !== pingColor) {
-                    pingSpan.style.color = pingColor;
-                    pingSpan.style.webkitTextFillColor = pingColor;
-                }
+                if (pingSpan.dataset.tone !== tone) pingSpan.dataset.tone = tone;
             }
             if (dot && showDot) {
                 dot.className = 'status-dot up';
@@ -274,7 +276,8 @@ export const updateStatusIndicators = (incomingStatus) => {
         state.serviceStatus = incomingStatus;
     }
 
-    setTimeout(() => {
+    // Deferred to the next frame so a burst of DOM work (e.g. a full re-render) settles first.
+    requestAnimationFrame(() => {
         const changedCards = [];
         const currentStatus = state.serviceStatus || {};
 
@@ -307,15 +310,18 @@ export const updateStatusIndicators = (incomingStatus) => {
         });
 
         if (changedCards.length > 0) {
-            void document.body.offsetWidth;
-            changedCards.forEach(({ card, isUp }) => {
-                const shimmerClass = isUp ? 'shimmer-up' : 'shimmer-down';
-                card.classList.add(shimmerClass, 'shimmer-active');
-                setTimeout(() => card.classList.remove('shimmer-active'), 4000);
-                setTimeout(() => card.classList.remove(shimmerClass), 4500);
+            // The shimmer classes were removed above; adding them back on the next frame restarts the animation
+            // without forcing a synchronous layout.
+            requestAnimationFrame(() => {
+                changedCards.forEach(({ card, isUp }) => {
+                    const shimmerClass = isUp ? 'shimmer-up' : 'shimmer-down';
+                    card.classList.add(shimmerClass, 'shimmer-active');
+                    setTimeout(() => card.classList.remove('shimmer-active'), 4000);
+                    setTimeout(() => card.classList.remove(shimmerClass), 4500);
+                });
             });
         }
-    }, 10);
+    });
 };
 
 export const renderServices = (services) => {

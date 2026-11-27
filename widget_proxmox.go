@@ -6,55 +6,50 @@ import (
 	"net/http"
 )
 
-type ProxmoxWidget struct{}
+func init() { RegisterWidget("proxmox", newProxmox) }
 
-func (w *ProxmoxWidget) Fetch(ctx context.Context, client *http.Client, cfg *StandaloneWidgetConfig) ([]WidgetMetric, error) {
-	headers := make(map[string]string)
-	if key, ok := cfg.Auth["key"]; ok && key != "" {
-		headers["Authorization"] = "PVEAPIToken=" + key
+type proxmoxWidget struct {
+	client *http.Client
+	url    string
+	hdr    http.Header
+}
+
+func newProxmox(cfg StandaloneWidgetConfig, d Deps) (Widget, error) {
+	if cfg.URL == "" {
+		return nil, ErrNoURL
 	}
-
-	var result struct {
-		Data struct {
-			CPU    float64 `json:"cpu"`
-			MaxCPU float64 `json:"maxcpu"`
-			Mem    float64 `json:"mem"`
-			MaxMem float64 `json:"maxmem"`
-		} `json:"data"`
+	hdr := http.Header{}
+	if key := cfg.Auth["key"]; key != "" {
+		hdr.Set("Authorization", "PVEAPIToken="+key)
 	}
+	return &proxmoxWidget{client: d.Client, url: cfg.URL, hdr: hdr}, nil
+}
 
-	if err := widgetFetch(ctx, client, "GET", cfg.URL, headers, &result); err != nil {
+type proxmoxStatus struct {
+	Data struct {
+		CPU    float64 `json:"cpu"`
+		MaxCPU float64 `json:"maxcpu"`
+		Mem    float64 `json:"mem"`
+		MaxMem float64 `json:"maxmem"`
+	} `json:"data"`
+}
+
+func (w *proxmoxWidget) Fetch(ctx context.Context) ([]WidgetMetric, error) {
+	result, err := fetchJSON[proxmoxStatus](ctx, w.client, w.url, w.hdr)
+	if err != nil {
 		return nil, err
 	}
-
-	cpuPercent := 0.0
+	cpu, ram := 0.0, 0.0
 	if result.Data.MaxCPU > 0 {
-		cpuPercent = result.Data.CPU * 100
+		cpu = result.Data.CPU * 100 // already a 0..1 fraction of all cores
 	}
-
-	ramPercent := 0.0
 	if result.Data.MaxMem > 0 {
-		ramPercent = (result.Data.Mem / result.Data.MaxMem) * 100
+		ram = result.Data.Mem / result.Data.MaxMem * 100
 	}
-
 	return []WidgetMetric{
-		{
-			Key:       "cpu",
-			Label:     "CPU",
-			Value:     cpuPercent,
-			Formatted: fmt.Sprintf("%.1f%%", cpuPercent),
-			Unit:      "%",
-			Icon:      "cpu",
-			Threshold: &MetricThreshold{Warning: 75, Danger: 90},
-		},
-		{
-			Key:       "ram",
-			Label:     "RAM",
-			Value:     ramPercent,
-			Formatted: fmt.Sprintf("%.1f%%", ramPercent),
-			Unit:      "%",
-			Icon:      "ram",
-			Threshold: &MetricThreshold{Warning: 80, Danger: 95},
-		},
+		{Key: "cpu", Label: "CPU", Value: cpu, Formatted: fmt.Sprintf("%.1f%%", cpu), Unit: "%", Icon: "cpu",
+			Threshold: &MetricThreshold{Warning: 75, Danger: 90}},
+		{Key: "ram", Label: "RAM", Value: ram, Formatted: fmt.Sprintf("%.1f%%", ram), Unit: "%", Icon: "ram",
+			Threshold: &MetricThreshold{Warning: 80, Danger: 95}},
 	}, nil
 }

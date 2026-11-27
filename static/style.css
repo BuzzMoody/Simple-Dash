@@ -23,6 +23,12 @@
     --weather-snow: #bae6fd;
     --weather-lightning: #eab308;
     --weather-moon: #64748b;
+
+    /* Status tones: every value meets WCAG AA (4.5:1) on the light card background. */
+    --tone-ok: #15803d;
+    --tone-fair: #a16207;
+    --tone-warn: #b45309;
+    --tone-danger: #b91c1c;
 }
 
 :root:has(body.dark-mode),
@@ -47,6 +53,12 @@ body.dark-mode {
     --weather-snow: #e0f2fe;
     --weather-lightning: #fde047;
     --weather-moon: #e2e8f0;
+
+    /* Status tones on the dark card background (danger lifted from #d64242, which was 4.0:1). */
+    --tone-ok: #39c55c;
+    --tone-fair: #eab308;
+    --tone-warn: #f59e0b;
+    --tone-danger: #f05252;
 }
 
 /* Light / Dark crossfade */
@@ -516,6 +528,14 @@ html, body {
     animation: stagger-fade-up 0.5s cubic-bezier(0.1, 0.9, 0.2, 1) both;
     position: relative;
     z-index: 1;
+    /* Never wider than the screen: on a phone a long card scrolls its metrics instead of overflowing the page. */
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.widget-card .widget-metrics {
+    min-width: 0;
 }
 
 .widget-card:hover,
@@ -585,9 +605,62 @@ body.dark-mode .widget-card:hover {
 }
 
 .metric-value {
+    --tone: var(--text-color);
+    color: var(--tone);
     font-variant-numeric: tabular-nums;
     display: inline-flex;
     white-space: pre;
+    transition: opacity 0.3s;
+}
+
+/* The server decides each metric's tone; colours live here, per theme. */
+.metric-value[data-tone="ok"]        { --tone: var(--tone-ok); }
+.metric-value[data-tone="warn"]      { --tone: var(--tone-warn); }
+.metric-value[data-tone="danger"]    { --tone: var(--tone-danger); }
+.metric-value[data-tone="primary"]   { --tone: var(--header-color-1); }
+.metric-value[data-tone="secondary"] { --tone: var(--header-color-2); }
+
+/* Widget freshness: stale values are dimmed and greyed, never shown as if live. */
+.widget-card[data-status="stale"] .metric-value,
+.stream-offline .widget-card .metric-value {
+    --tone: var(--text-color);
+    opacity: 0.5;
+}
+
+.widget-card[data-status="error"] .metric-value {
+    opacity: 0.5;
+}
+
+.widget-badge {
+    flex-shrink: 0;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    white-space: nowrap;
+    color: var(--tone-warn);
+    background: color-mix(in srgb, var(--tone-warn) 14%, transparent);
+}
+
+.widget-badge[data-status="error"] {
+    color: var(--tone-danger);
+    background: color-mix(in srgb, var(--tone-danger) 14%, transparent);
+}
+
+.tooltip-detail {
+    opacity: 0.75;
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
 }
 
 .slot-machine {
@@ -832,15 +905,22 @@ body.dark-mode .tooltip-box {
 }
 
 .status-dot.up {
-    background: #39c55c;
-    box-shadow: 0 0 6px rgba(57, 197, 92, 0.6);
+    background: var(--tone-ok);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--tone-ok) 60%, transparent);
 }
 
 .status-dot.down {
-    background: #d64242;
-    box-shadow: 0 0 6px rgba(214, 66, 66, 0.6);
+    background: var(--tone-danger);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--tone-danger) 60%, transparent);
     animation: status-pulse 2s infinite ease-in-out;
 }
+
+/* Ping latency tones (set by services.js as data-tone). The tooltip text uses a gradient fill, so the fill colour is
+   overridden as well. */
+.status-ping[data-tone="ok"],     .ping-span[data-tone="ok"]     { color: var(--tone-ok);     -webkit-text-fill-color: var(--tone-ok); }
+.status-ping[data-tone="fair"],   .ping-span[data-tone="fair"]   { color: var(--tone-fair);   -webkit-text-fill-color: var(--tone-fair); }
+.status-ping[data-tone="warn"],   .ping-span[data-tone="warn"]   { color: var(--tone-warn);   -webkit-text-fill-color: var(--tone-warn); }
+.status-ping[data-tone="danger"], .ping-span[data-tone="danger"] { color: var(--tone-danger); -webkit-text-fill-color: var(--tone-danger); }
 
 .list-row .status-ping {
     font-weight: 100;
@@ -863,7 +943,7 @@ body.dark-mode .tooltip-box {
 }
 
 
-.service-card .status-dot.disconnected {
+.stream-offline .service-card .status-dot {
     background: #888;
     box-shadow: none;
     opacity: 0.5;
@@ -903,12 +983,12 @@ body.dark-mode .tooltip-box {
 }
 
 .service-card.shimmer-up .shimmer-box::after {
-    background: linear-gradient(to right, transparent, rgba(57, 197, 92, 0.3), transparent);
+    background: linear-gradient(to right, transparent, color-mix(in srgb, var(--tone-ok) 30%, transparent), transparent);
     animation: shimmer-swipe 1s infinite linear;
 }
 
 .service-card.shimmer-down .shimmer-box::after {
-    background: linear-gradient(to right, transparent, rgba(214, 66, 66, 0.3), transparent);
+    background: linear-gradient(to right, transparent, color-mix(in srgb, var(--tone-danger) 30%, transparent), transparent);
     animation: shimmer-swipe 1s infinite linear;
 }
 
@@ -1139,8 +1219,14 @@ body:not(.list-view) .group.favorites .services-grid {
     position: absolute;
     top: -50%; left: -50%; right: -50%; bottom: -50%;
     background: conic-gradient(from 0deg, transparent 0%, var(--header-color-1) 25%, var(--header-color-2) 50%, var(--header-color-1) 75%, transparent 100%);
-    animation: rotate-flare 3s linear infinite;
+    /* Paused unless visible: the wrapper is transparent until hover, but a running animation still ticks. */
+    animation: rotate-flare 3s linear infinite paused;
     filter: blur(4px);
+}
+
+.service-card:hover .flare-spin,
+.service-card:focus-visible .flare-spin {
+    animation-play-state: running;
 }
 
 .flare-mask {
@@ -1463,11 +1549,12 @@ body:not(.dark-mode) .list-col.name .dark-theme-logo {
 }
 
 .changelog-popup {
-    position: absolute;
-    bottom: 40px;
-    left: 50%;
-    transform: translateX(-50%);
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0;
     width: 500px;
+    max-width: calc(100vw - 2rem);
     background: var(--card-bg);
     color: var(--text-color);
     border: 1px solid var(--card-border);
@@ -1476,9 +1563,11 @@ body:not(.dark-mode) .list-col.name .dark-theme-logo {
     font-size: 0.85rem;
     text-align: left;
     z-index: 9999;
-    display: none;
     overflow: hidden;
     cursor: default;
+}
+
+.changelog-popup:popover-open {
     animation: simple-fade-in 0.2s ease-out both;
 }
 
@@ -1588,15 +1677,61 @@ body.dark-mode .changelog-popup {
     margin-bottom: 0;
 }
 
-@media (max-width: 532px) {
-    .changelog-popup {
-        position: fixed;
-        left: 1rem;
-        right: 1rem;
-        width: auto;
-        transform: none;
-        bottom: 60px;
-    }
+/* Connection status pill (toolbar). */
+.connection-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 2.4rem;
+    padding: 0 0.8rem;
+    box-sizing: border-box;
+    border: 1px solid var(--card-border);
+    border-radius: 0.5rem;
+    background: var(--card-bg);
+    box-shadow: var(--shadow);
+    font-size: 0.8rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: opacity 0.6s ease;
+}
+
+.connection-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--tone-ok);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--tone-ok) 60%, transparent);
+}
+
+.connection-pill[data-state="live"].faded { opacity: 0.45; }
+.connection-pill[data-state="live"].faded:hover { opacity: 1; }
+.connection-pill[data-state="connecting"] .connection-dot,
+.connection-pill[data-state="reconnecting"] .connection-dot {
+    background: var(--tone-warn);
+    box-shadow: none;
+    animation: pulse-disconnect 1.2s infinite ease-in-out;
+}
+.connection-pill[data-state="reconnecting"] { color: var(--tone-warn); }
+.connection-pill[data-state="offline"] { color: var(--tone-danger); }
+.connection-pill[data-state="offline"] .connection-dot {
+    background: var(--tone-danger);
+    box-shadow: none;
+}
+
+/* Problems in config.yaml, reported by the server. */
+.announcement.config-errors {
+    text-align: left;
+}
+.announcement.config-errors ul {
+    margin: 0.35rem 0 0;
+    padding-left: 1.1rem;
+    font-size: 0.85em;
+    font-weight: 400;
+}
+
+@media (max-width: 600px) {
+    .connection-pill .connection-text { display: none; }
+    .connection-pill { padding: 0 0.85rem; }
 }
 
 /* Raindrops */
@@ -1633,3 +1768,13 @@ body.dark-mode .changelog-popup {
     50% { opacity: 1; }
 }
 } /* end @layer components */
+
+/* Reduced motion: no slot-machine rolls, shimmers, flares or staggered entrances. Outside every layer so it wins. */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
