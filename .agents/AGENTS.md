@@ -83,3 +83,10 @@ Never use wildcard staging commands like `git add .`, `git add -A`, or `git comm
 
 ## 17. Widget Animations & Colours
 When implementing new API widgets, you MUST ensure that any numeric values returned by the backend (e.g. counts, speeds, percentages) are processed through the `getWidgetMetricColors` and `animateMetric` functions in `script.js` so they use the smooth slot-machine animation and flash effect. Furthermore, you must update `getWidgetMetricColors` to properly categorise the new metric's key based on a good-to-bad scale (Green, Yellow, Orange, Red) if applicable. For indifferent values or "0" values on bad metrics, leave the colour standard (return `null`).
+
+# Repository Hygiene
+
+## 18. No AI Tool Attribution or Mentions
+Never mention any AI assistant, model, vendor, or agent/IDE tool — by product, model, or company name — anywhere in the repository or its history. This applies to code, comments, documentation, config, file and branch names, commit messages, tags, release notes, pull request titles and descriptions, and issue or review comments.
+*   **No Attribution Trailers:** Never add `Co-Authored-By`, "Generated with", or similar attribution lines or footers to commits, pull requests, or comments, even if your tooling adds them by default.
+*   **Write as the Project:** Describe changes in terms of what they do for the dashboard, never how or by what they were produced.
