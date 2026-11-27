@@ -601,6 +601,9 @@ body.dark-mode .widget-card:hover {
     align-items: center;
     gap: 0.4rem;
     font-size: 0.8rem;
+    /* Same line box as .slot-machine, so the label and value share a top edge and their text baselines round to the
+       same pixel at every display scale (with mismatched boxes, labels sat 1-2px high at 150%). */
+    line-height: 1.5rem;
 }
 
 .metric-icon {
