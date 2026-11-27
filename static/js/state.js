@@ -19,7 +19,6 @@ export const state = {
     previousServiceStatus: null,
     widgetsData: {},       // last result per widget id, so a config reload re-renders without waiting for a poll
     configErrors: [],      // problems reported by the server (shown as announcements)
-    connection: 'connecting',
 };
 
 export const setState = (updates) => Object.assign(state, updates);

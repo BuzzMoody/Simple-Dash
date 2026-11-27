@@ -12,7 +12,6 @@ const announcementsContainer = document.getElementById('announcements');
 const buttonsContainer = document.getElementById('buttons');
 const groupToggle = document.getElementById('group-toggle');
 const layoutToggle = document.getElementById('layout-toggle');
-const connectionPill = document.getElementById('connection-status');
 
 const storeSet = (key, value) => {
     try {
@@ -299,40 +298,16 @@ export const fetchConfig = async () => {
     }
 };
 
-// ---------- connection status ----------
+// ---------- stream status ----------
 
-let lastEventAt = null;
-let liveFadeTimer = 0;
-
-const timeOf = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
+// While the live stream is down, values on screen may be out of date: dim them (see .stream-offline in style.css).
 const setConnection = (status) => {
-    setState({ connection: status });
     document.body.classList.toggle('stream-offline', status !== 'live');
-    if (!connectionPill) return;
-    connectionPill.dataset.state = status;
-    const text = connectionPill.querySelector('.connection-text');
-    clearTimeout(liveFadeTimer);
-    connectionPill.classList.remove('faded');
-    if (status === 'live') {
-        text.textContent = 'Live';
-        liveFadeTimer = setTimeout(() => connectionPill.classList.add('faded'), 3000);
-    } else if (status === 'reconnecting') {
-        text.textContent = 'Reconnecting…';
-    } else if (status === 'offline') {
-        text.textContent = lastEventAt ? `Offline · last update ${timeOf(lastEventAt)}` : 'Offline';
-    } else {
-        text.textContent = 'Connecting…';
-    }
-    connectionPill.setAttribute('aria-label', `Live updates: ${text.textContent}`);
 };
-
-const touch = () => { lastEventAt = new Date(); };
 
 const sseHandlers = {
     onConnection: setConnection,
     onInit: (data, configChanged) => {
-        touch();
         state.widgetsData = { ...(data.widgets || {}) };
         if (configChanged) {
             fetchConfig(); // the server restarted with a different config while we were away
@@ -342,19 +317,15 @@ const sseHandlers = {
         if (data.services) updateStatusIndicators(data.services);
     },
     onServices: (services) => {
-        touch();
         updateStatusIndicators(services);
     },
     onWidget: (id, result) => {
-        touch();
         updateWidget(id, result);
     },
     onConfigReload: () => {
-        touch();
         fetchConfig();
     },
     onConfigError: (errors) => {
-        touch();
         const prefix = errors.length ? ['config.yaml was not applied:'] : [];
         setState({ configErrors: [...prefix, ...errors] });
         renderAnnouncements();

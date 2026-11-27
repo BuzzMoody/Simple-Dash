@@ -267,7 +267,7 @@ services:
 - `insecure`: *(Boolean)* (Optional) Skip TLS certificate verification for this service's health check only (self-signed certificates). Without it, a service whose certificate isn't trusted shows as down.
 
 #### Widget freshness
-Each widget card shows whether its data is current. If a fetch fails after the widget has worked, the last values stay on screen, dimmed, with an amber badge saying how old they are (for example `⚠ 3m ago`); hover the card to see why (`HTTP 401 – check the API key or credentials`, `Timed out`, `TLS certificate not trusted…`). A widget that has never fetched successfully shows `✕ Unavailable`. The toolbar shows the live-update connection: **Live**, **Reconnecting…**, or **Offline** with the time of the last update.
+Each widget card shows whether its data is current. If a fetch fails after the widget has worked, the last values stay on screen, dimmed, with an amber badge saying how old they are (for example `⚠ 3m ago`); hover the card to see why (`HTTP 401 – check the API key or credentials`, `Timed out`, `TLS certificate not trusted…`). A widget that has never fetched successfully shows `✕ Unavailable`. While the dashboard's live-update connection is down, all widget values and service status dots are dimmed until it reconnects.
 
 ---
 

@@ -1692,47 +1692,6 @@ body.dark-mode .changelog-popup {
     margin-bottom: 0;
 }
 
-/* Connection status pill (toolbar). */
-.connection-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    height: 2.4rem;
-    padding: 0 0.8rem;
-    box-sizing: border-box;
-    border: 1px solid var(--card-border);
-    border-radius: 0.5rem;
-    background: var(--card-bg);
-    box-shadow: var(--shadow);
-    font-size: 0.8rem;
-    font-weight: 500;
-    white-space: nowrap;
-    transition: opacity 0.6s ease;
-}
-
-.connection-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--tone-ok);
-    box-shadow: 0 0 6px color-mix(in srgb, var(--tone-ok) 60%, transparent);
-}
-
-.connection-pill[data-state="live"].faded { opacity: 0.45; }
-.connection-pill[data-state="live"].faded:hover { opacity: 1; }
-.connection-pill[data-state="connecting"] .connection-dot,
-.connection-pill[data-state="reconnecting"] .connection-dot {
-    background: var(--tone-warn);
-    box-shadow: none;
-    animation: pulse-disconnect 1.2s infinite ease-in-out;
-}
-.connection-pill[data-state="reconnecting"] { color: var(--tone-warn); }
-.connection-pill[data-state="offline"] { color: var(--tone-danger); }
-.connection-pill[data-state="offline"] .connection-dot {
-    background: var(--tone-danger);
-    box-shadow: none;
-}
-
 /* Problems in config.yaml, reported by the server. */
 .announcement.config-errors {
     text-align: left;
@@ -1742,11 +1701,6 @@ body.dark-mode .changelog-popup {
     padding-left: 1.1rem;
     font-size: 0.85em;
     font-weight: 400;
-}
-
-@media (max-width: 600px) {
-    .connection-pill .connection-text { display: none; }
-    .connection-pill { padding: 0 0.85rem; }
 }
 
 /* Raindrops */
