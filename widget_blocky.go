@@ -43,7 +43,7 @@ func (w *blockyWidget) Fetch(ctx context.Context) ([]WidgetMetric, error) {
 	}
 	return []WidgetMetric{
 		{Key: "queries", Label: "Queries", Value: data.Summary.Queries, Formatted: formatNumber(data.Summary.Queries), Icon: "help-circle"},
-		{Key: "blocked", Label: "Blocked", Value: data.Summary.Blocked, Formatted: formatNumber(data.Summary.Blocked), Icon: "shield"},
-		{Key: "percent", Label: "Rate", Value: percentage, Formatted: fmt.Sprintf("%.1f%%", percentage), Unit: "%", Icon: "percent"},
+		// One figure for blocking: the count with the share of all queries after it, e.g. "250 (25.0%)".
+		{Key: "blocked", Label: "Blocked", Value: data.Summary.Blocked, Formatted: fmt.Sprintf("%s (%.1f%%)", formatNumber(data.Summary.Blocked), percentage), Icon: "shield"},
 	}, nil
 }

@@ -52,7 +52,7 @@ func TestBlockyWidget(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := metricsByKey(ms)
-	if m["queries"].Formatted != "1,000" || m["blocked"].Formatted != "250" || m["percent"].Formatted != "25.0%" {
+	if m["queries"].Formatted != "1,000" || m["blocked"].Formatted != "250 (25.0%)" || len(ms) != 2 {
 		t.Errorf("unexpected metrics: %+v", ms)
 	}
 }

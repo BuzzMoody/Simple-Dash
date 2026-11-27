@@ -219,7 +219,7 @@ widgets:
 |------|------------------------|----------------|---------------|----------------|----------------------|
 | `sys_metrics` | `cpu`, `ram`, `uptime` | `CPU`, `RAM`, `Uptime` | System Telemetry | ❌ None (Local Host) | ❌ None |
 | `pihole` | `blocked`, `percentage`, `clients` | `Blocked`, `Percentage`, `Clients` | Ads Blocked Today, Blocked %, Clients | v6: `http://<ip>` · v5: `http://<ip>/admin/api.php` | ✅ v6: App Password · v5: API Token |
-| `blocky` | `queries`, `blocked`, `percent` | `Queries`, `Blocked`, `Rate` | DNS Queries & Blocked % | `http://<ip>:4000/api/stats` | ❌ None |
+| `blocky` | `queries`, `blocked` | `Queries`, `Blocked` | DNS Queries & Blocked count with % (e.g. `250 (25.0%)`) | `http://<ip>:4000/api/stats` | ❌ None |
 | `proxmox` | `cpu`, `ram` | `CPU`, `RAM` | Node CPU & RAM Usage | `https://<ip>:8006/api2/json/nodes/<node>/status` | ✅ `PVEAPIToken=User@pam!ID=Secret` |
 | `portainer` | `running`, `stopped` | `Running`, `Stopped` | Container Counts | `http://<ip>:9000/api/endpoints/1/docker/containers/json` | ✅ API Token |
 | `qbittorrent`| `download`, `upload`, `torrents` | `Down`, `Up`, `Torrents` | Speeds & Torrent Count | `http://<ip>:8080` | Optional: `auth.username` / `auth.password` (or bypass auth for your subnet) |
